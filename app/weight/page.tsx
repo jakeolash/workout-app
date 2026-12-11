@@ -19,14 +19,19 @@ export default function WeightTrackerPage() {
   const [saving, setSaving] = useState(false);
 
   async function loadLogs() {
-    const { data } = await supabase
-      .from("weight_logs")
+    const { data } = await (supabase.from("weight_logs") as any)
       .select("id, weight, logged_date")
       .order("logged_date", { ascending: false })
       .limit(30);
 
     if (data) {
-      setLogs(data.map((d) => ({ ...d, weight: Number(d.weight) })));
+      setLogs(
+        (data as WeightLog[]).map((d) => ({
+          id: d.id,
+          weight: Number(d.weight),
+          logged_date: d.logged_date,
+        }))
+      );
     }
     setLoading(false);
   }
@@ -57,16 +62,14 @@ export default function WeightTrackerPage() {
       "0"
     )}-${String(today.getDate()).padStart(2, "0")}`;
 
-    const { error } = await supabase
-      .from("weight_logs")
-      .upsert(
-        {
-          user_id: user.id,
-          weight: parsed,
-          logged_date: localDate,
-        },
-        { onConflict: "user_id,logged_date" }
-      );
+    const { error } = await (supabase.from("weight_logs") as any).upsert(
+      {
+        user_id: user.id,
+        weight: parsed,
+        logged_date: localDate,
+      },
+      { onConflict: "user_id,logged_date" }
+    );
 
     if (error) {
       alert("Error saving weight: " + error.message);
@@ -78,7 +81,7 @@ export default function WeightTrackerPage() {
   }
 
   async function handleDelete(id: string) {
-    await supabase.from("weight_logs").delete().eq("id", id);
+    await (supabase.from("weight_logs") as any).delete().eq("id", id);
     setLogs((prev) => prev.filter((item) => item.id !== id));
   }
 
