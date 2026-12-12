@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
@@ -41,11 +41,10 @@ export default function ActiveWorkoutPage() {
   const [loading, setLoading] = useState(true);
   const [finishing, setFinishing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // Track whether your DB columns are named target_sets or sets
   const [usesTargetPrefix, setUsesTargetPrefix] = useState(true);
 
   const wakeLockRef = useRef<any>(null);
-  const timerStorageKey = `workout_start_${routineId}`;
+  const startTimeRef = useRef<number | null>(null);
 
   function formatDuration(totalSec: number) {
     const hrs = Math.floor(totalSec / 3600);
@@ -57,6 +56,58 @@ export default function ActiveWorkoutPage() {
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }
 
+  // Helper that always returns exact elapsed seconds from the true start timestamp
+  const getExactElapsedSeconds = useCallback(() => {
+    if (!routineId) return 0;
+    const key = `workout_start_${routineId}`;
+
+    if (!startTimeRef.current) {
+      const stored = localStorage.getItem(key);
+      const parsed = stored ? Number(stored) : NaN;
+      if (!Number.isNaN(parsed) && parsed > 0) {
+        startTimeRef.current = parsed;
+      } else {
+        const now = Date.now();
+        startTimeRef.current = now;
+        try {
+          localStorage.setItem(key, String(now));
+        } catch {}
+      }
+    }
+
+    return Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000));
+  }, [routineId]);
+
+  // Persistent wall-clock timer + visibility/focus listeners for mobile Safari
+  useEffect(() => {
+    if (!routineId) return;
+
+    const syncClock = () => {
+      setElapsedSeconds(getExactElapsedSeconds());
+    };
+
+    syncClock();
+    const interval = setInterval(syncClock, 1000);
+
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        syncClock();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", syncClock);
+    window.addEventListener("pageshow", syncClock);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", syncClock);
+      window.removeEventListener("pageshow", syncClock);
+    };
+  }, [routineId, getExactElapsedSeconds]);
+
+  // Screen wake lock
   useEffect(() => {
     async function requestWakeLock() {
       try {
@@ -70,12 +121,6 @@ export default function ActiveWorkoutPage() {
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         requestWakeLock();
-        const savedStart = localStorage.getItem(timerStorageKey);
-        if (savedStart) {
-          setElapsedSeconds(
-            Math.max(0, Math.floor((Date.now() - Number(savedStart)) / 1000))
-          );
-        }
       }
     };
 
@@ -86,25 +131,9 @@ export default function ActiveWorkoutPage() {
         wakeLockRef.current.release().catch(() => {});
       }
     };
-  }, [timerStorageKey]);
+  }, []);
 
-  useEffect(() => {
-    if (!routineId) return;
-    let startTimestamp = Number(localStorage.getItem(timerStorageKey));
-    if (!startTimestamp || Number.isNaN(startTimestamp)) {
-      startTimestamp = Date.now();
-      localStorage.setItem(timerStorageKey, String(startTimestamp));
-    }
-
-    const updateClock = () => {
-      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startTimestamp) / 1000)));
-    };
-
-    updateClock();
-    const interval = setInterval(updateClock, 1000);
-    return () => clearInterval(interval);
-  }, [routineId, timerStorageKey]);
-
+  // Load routine and exercises
   useEffect(() => {
     if (!routineId) return;
 
@@ -124,7 +153,6 @@ export default function ActiveWorkoutPage() {
 
       if (routine) setRoutineName(routine.name);
 
-      // Query without assuming an order_index column name
       const { data: exData, error: exError } = await (
         supabase.from("exercises") as any
       )
@@ -138,7 +166,6 @@ export default function ActiveWorkoutPage() {
       }
 
       if (exData && exData.length > 0) {
-        // Sort client-side by whichever ordering column exists
         const sorted = [...exData].sort((a: any, b: any) => {
           if (a.order_index !== undefined && b.order_index !== undefined) {
             return a.order_index - b.order_index;
@@ -323,6 +350,9 @@ export default function ActiveWorkoutPage() {
 
   async function handleFinishWorkout() {
     setFinishing(true);
+    const finalDurationSeconds = getExactElapsedSeconds();
+    const timerStorageKey = `workout_start_${routineId}`;
+
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -362,6 +392,7 @@ export default function ActiveWorkoutPage() {
         return;
       }
       localStorage.removeItem(timerStorageKey);
+      startTimeRef.current = null;
       router.push("/");
       return;
     }
@@ -373,7 +404,7 @@ export default function ActiveWorkoutPage() {
         user_id: user.id,
         routine_id: routineId,
         routine_name: routineName,
-        duration_seconds: elapsedSeconds,
+        duration_seconds: finalDurationSeconds,
       })
       .select("id")
       .single();
@@ -419,6 +450,7 @@ export default function ActiveWorkoutPage() {
     );
 
     localStorage.removeItem(timerStorageKey);
+    startTimeRef.current = null;
     router.push("/");
   }
 
