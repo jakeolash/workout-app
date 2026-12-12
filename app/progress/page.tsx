@@ -1,9 +1,16 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { ArrowLeft, Flame, Coffee, Check, TrendingUp, Dumbbell } from "lucide-react";
+import {
+  ArrowLeft,
+  Flame,
+  Coffee,
+  Check,
+  TrendingUp,
+  Dumbbell,
+} from "lucide-react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -16,99 +23,144 @@ import {
   CartesianGrid,
 } from "recharts";
 
+type Timeframe = "30d" | "90d" | "all";
+type MuscleFilter =
+  | "All"
+  | "Legs"
+  | "Biceps"
+  | "Triceps"
+  | "Back"
+  | "Shoulders"
+  | "Chest";
+
+const MUSCLE_GROUPS: MuscleFilter[] = [
+  "All",
+  "Legs",
+  "Biceps",
+  "Triceps",
+  "Back",
+  "Shoulders",
+  "Chest",
+];
+
 type Exercise = {
   id: string;
   name: string;
   muscle_group: string;
 };
 
-type SessionRow = {
+type WorkoutSession = {
   id: string;
   started_at: string;
-  workout_sets: {
-    exercise_id: string;
-    weight: number;
-    reps: number;
-  }[];
+  duration_seconds: number | null;
 };
 
-function toLocalDateStr(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+type WorkoutSet = {
+  id: string;
+  session_id: string;
+  exercise_id: string;
+  set_number: number;
+  weight: number;
+  reps: number;
+};
+
+type DailyLog = {
+  log_date: string;
+  type: string;
+};
+
+function normalizeMuscleGroup(
+  raw?: string | null
+): Exclude<MuscleFilter, "All"> | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned.startsWith("leg")) return "Legs";
+  if (cleaned.startsWith("bicep")) return "Biceps";
+  if (cleaned.startsWith("tricep")) return "Triceps";
+  if (cleaned.startsWith("back")) return "Back";
+  if (cleaned.startsWith("shoulder")) return "Shoulders";
+  if (cleaned.startsWith("chest")) return "Chest";
+  return null;
+}
+
+function getLocalDateStr(dateObj = new Date()) {
+  return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(
     2,
     "0"
-  )}-${String(date.getDate()).padStart(2, "0")}`;
+  )}-${String(dateObj.getDate()).padStart(2, "0")}`;
 }
 
 export default function ProgressPage() {
   const supabase = createClient();
+
   const [loading, setLoading] = useState(true);
-  const [streak, setStreak] = useState(0);
-  const [todayLoggedType, setTodayLoggedType] = useState<string | null>(null);
+  const [timeframe, setTimeframe] = useState<Timeframe>("all");
+  const [selectedMuscle, setSelectedMuscle] = useState<MuscleFilter>("All");
+
+  const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [sessions, setSessions] = useState<WorkoutSession[]>([]);
+  const [sets, setSets] = useState<WorkoutSet[]>([]);
+  const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
+
+  const [selectedExerciseId, setSelectedExerciseId] = useState<string>("");
   const [loggingRest, setLoggingRest] = useState(false);
 
-  const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [selectedExerciseId, setSelectedExerciseId] = useState<string>("");
-  const [timeRange, setTimeRange] = useState<"30d" | "90d" | "all">("all");
-
   const loadProgressData = useCallback(async () => {
-    const [{ data: logsData }, { data: sessionsData }, { data: exData }] =
-      await Promise.all([
-        supabase
-          .from("daily_logs")
-          .select("log_date, type")
-          .order("log_date", { ascending: false }),
-        supabase
-          .from("workout_sessions")
-          .select("id, started_at, workout_sets(exercise_id, weight, reps)")
-          .order("started_at", { ascending: true }),
-        supabase.from("exercises").select("id, name, muscle_group").order("name"),
-      ]);
+    const [
+      { data: exData },
+      { data: sessData },
+      { data: setData },
+      { data: logData },
+    ] = await Promise.all([
+      supabase.from("exercises").select("id, name, muscle_group").order("name"),
+      supabase
+        .from("workout_sessions")
+        .select("id, started_at, duration_seconds")
+        .order("started_at", { ascending: true }),
+      supabase
+        .from("workout_sets")
+        .select("id, session_id, exercise_id, set_number, weight, reps"),
+      supabase
+        .from("daily_logs")
+        .select("log_date, type")
+        .order("log_date", { ascending: false }),
+    ]);
 
-    // 1. Calculate consecutive-day streak (workouts + rest days)
-    if (logsData) {
-      const dateSet = new Set(logsData.map((l) => l.log_date));
-      const today = new Date();
-      const todayStr = toLocalDateStr(today);
-
-      const todayEntries = logsData.filter((l) => l.log_date === todayStr);
-      if (todayEntries.some((e) => e.type === "workout")) {
-        setTodayLoggedType("workout");
-      } else if (todayEntries.some((e) => e.type === "rest")) {
-        setTodayLoggedType("rest");
-      } else {
-        setTodayLoggedType(null);
-      }
-
-      // Start counting from today if logged, otherwise from yesterday so active streaks don't break mid-day
-      const cursor = new Date(today);
-      if (!dateSet.has(todayStr)) {
-        cursor.setDate(cursor.getDate() - 1);
-      }
-
-      let count = 0;
-      while (dateSet.has(toLocalDateStr(cursor))) {
-        count++;
-        cursor.setDate(cursor.getDate() - 1);
-      }
-      setStreak(count);
-    }
-
-    if (sessionsData) {
-      setSessions(sessionsData as unknown as SessionRow[]);
-    }
-
-    if (exData && exData.length > 0) {
+    if (exData) {
       setExercises(exData);
-      setSelectedExerciseId((prev) => prev || exData[0].id);
+      if (exData.length > 0) {
+        setSelectedExerciseId((prev) => prev || exData[0].id);
+      }
     }
-
+    if (sessData) setSessions(sessData);
+    if (setData) setSets(setData);
+    if (logData) setDailyLogs(logData);
     setLoading(false);
   }, [supabase]);
 
   useEffect(() => {
     loadProgressData();
   }, [loadProgressData]);
+
+  // Calculate consecutive-day streak from daily_logs
+  const { streak, loggedToday } = useMemo(() => {
+    const uniqueDates = new Set(dailyLogs.map((l) => l.log_date));
+    const todayStr = getLocalDateStr(new Date());
+    const hasToday = uniqueDates.has(todayStr);
+
+    const cursor = new Date();
+    if (!hasToday) {
+      cursor.setDate(cursor.getDate() - 1);
+    }
+
+    let count = 0;
+    while (uniqueDates.has(getLocalDateStr(cursor))) {
+      count++;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+
+    return { streak: count, loggedToday: hasToday };
+  }, [dailyLogs]);
 
   async function handleLogRestDay() {
     setLoggingRest(true);
@@ -122,224 +174,321 @@ export default function ProgressPage() {
       return;
     }
 
-    const todayStr = toLocalDateStr(new Date());
-    await supabase
-      .from("daily_logs")
-      .upsert(
-        { user_id: user.id, log_date: todayStr, type: "rest" },
-        { onConflict: "user_id,log_date,type" }
-      );
+    const todayStr = getLocalDateStr(new Date());
+    await (supabase.from("daily_logs") as any).upsert(
+      {
+        user_id: user.id,
+        log_date: todayStr,
+        type: "rest",
+      },
+      { onConflict: "user_id,log_date,type" }
+    );
 
     await loadProgressData();
     setLoggingRest(false);
   }
 
-  // Filter sessions based on selected time range (30D, 90D, or All Time)
+  // Filter sessions by timeframe
   const filteredSessions = useMemo(() => {
-    if (timeRange === "all") return sessions;
-    const days = timeRange === "30d" ? 30 : 90;
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - days);
-    return sessions.filter((s) => new Date(s.started_at) >= cutoff);
-  }, [sessions, timeRange]);
+    if (timeframe === "all") return sessions;
+    const days = timeframe === "30d" ? 30 : 90;
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    return sessions.filter((s) => new Date(s.started_at).getTime() >= cutoff);
+  }, [sessions, timeframe]);
 
-  // Full-Body Gains Chart & Stats
-  const fullBodyMetrics = useMemo(() => {
-    const chartData = filteredSessions
-      .filter((s) => s.workout_sets && s.workout_sets.length > 0)
-      .map((s) => {
-        const volume = s.workout_sets.reduce(
-          (acc, set) => acc + Number(set.weight) * set.reps,
-          0
-        );
-        const dateLabel = new Date(s.started_at).toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-        });
-        return { date: dateLabel, volume: Math.round(volume) };
-      });
+  // Map exercise_id -> normalized muscle group
+  const exerciseMuscleMap = useMemo(() => {
+    const map = new Map<string, Exclude<MuscleFilter, "All"> | null>();
+    exercises.forEach((ex) => {
+      map.set(ex.id, normalizeMuscleGroup(ex.muscle_group));
+    });
+    return map;
+  }, [exercises]);
 
-    const totalVolume = chartData.reduce((sum, d) => sum + d.volume, 0);
-    const totalWorkouts = chartData.length;
+  // Full-Body / Muscle-Group Volume Chart & Stats
+  const muscleGainsStats = useMemo(() => {
+    const setsBySession = new Map<string, WorkoutSet[]>();
+    sets.forEach((st) => {
+      const list = setsBySession.get(st.session_id) ?? [];
+      list.push(st);
+      setsBySession.set(st.session_id, list);
+    });
 
-    let growthPct = 0;
-    if (chartData.length >= 2) {
-      const first = chartData[0].volume;
-      const latest = chartData[chartData.length - 1].volume;
-      if (first > 0) {
-        growthPct = Math.round(((latest - first) / first) * 100);
-      }
-    }
+    const chartPoints: { date: string; volume: number }[] = [];
+    let totalVolume = 0;
+    let matchingWorkoutCount = 0;
 
-    return { chartData, totalVolume, totalWorkouts, growthPct };
-  }, [filteredSessions]);
+    filteredSessions.forEach((sess) => {
+      const sessSets = setsBySession.get(sess.id) ?? [];
+      const matchingSets =
+        selectedMuscle === "All"
+          ? sessSets
+          : sessSets.filter(
+              (st) => exerciseMuscleMap.get(st.exercise_id) === selectedMuscle
+            );
 
-  // Per-Exercise Chart & Stats (Epley 1RM + Top Weight)
-  const exerciseMetrics = useMemo(() => {
-    if (!selectedExerciseId) {
-      return { chartData: [], prWeight: 0, prReps: 0, strengthGainPct: 0 };
-    }
-
-    let prWeight = 0;
-    let prReps = 0;
-    const chartData: { date: string; est1RM: number; topWeight: number }[] = [];
-
-    filteredSessions.forEach((s) => {
-      const matchingSets = (s.workout_sets || []).filter(
-        (set) => set.exercise_id === selectedExerciseId
-      );
       if (matchingSets.length === 0) return;
 
-      let sessionTopWeight = 0;
-      let sessionBest1RM = 0;
+      const sessVolume = matchingSets.reduce(
+        (sum, st) => sum + Number(st.weight) * Number(st.reps),
+        0
+      );
 
-      matchingSets.forEach((set) => {
-        const w = Number(set.weight);
-        const r = set.reps;
-        if (w > sessionTopWeight) sessionTopWeight = w;
-        if (w > prWeight) prWeight = w;
-        if (r > prReps) prReps = r;
+      totalVolume += sessVolume;
+      matchingWorkoutCount += 1;
 
-        // Epley formula for Estimated 1-Rep Max
-        const e1rm = r === 1 ? w : w * (1 + r / 30);
-        if (e1rm > sessionBest1RM) sessionBest1RM = e1rm;
-      });
-
-      const dateLabel = new Date(s.started_at).toLocaleDateString("en-US", {
+      const d = new Date(sess.started_at);
+      const label = d.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
       });
 
-      chartData.push({
-        date: dateLabel,
+      chartPoints.push({
+        date: label,
+        volume: Math.round(sessVolume),
+      });
+    });
+
+    let growthPct = 0;
+    if (chartPoints.length >= 2 && chartPoints[0].volume > 0) {
+      const first = chartPoints[0].volume;
+      const latest = chartPoints[chartPoints.length - 1].volume;
+      growthPct = Math.round(((latest - first) / first) * 100);
+    }
+
+    return {
+      chartPoints,
+      totalVolume: Math.round(totalVolume),
+      workoutCount: matchingWorkoutCount,
+      growthPct,
+    };
+  }, [filteredSessions, sets, selectedMuscle, exerciseMuscleMap]);
+
+  // Per-Exercise Growth Chart & Stats
+  const exerciseProgressStats = useMemo(() => {
+    if (!selectedExerciseId) {
+      return { chartPoints: [], prWeight: 0, bestReps: 0, gainPct: 0 };
+    }
+
+    const setsBySession = new Map<string, WorkoutSet[]>();
+    sets.forEach((st) => {
+      if (st.exercise_id !== selectedExerciseId) return;
+      const list = setsBySession.get(st.session_id) ?? [];
+      list.push(st);
+      setsBySession.set(st.session_id, list);
+    });
+
+    const chartPoints: { date: string; est1RM: number; topWeight: number }[] = [];
+    let prWeight = 0;
+    let bestReps = 0;
+
+    filteredSessions.forEach((sess) => {
+      const exSets = setsBySession.get(sess.id);
+      if (!exSets || exSets.length === 0) return;
+
+      let sessionTopWeight = 0;
+      let sessionBest1RM = 0;
+
+      exSets.forEach((st) => {
+        const w = Number(st.weight) || 0;
+        const r = Number(st.reps) || 0;
+        if (w > prWeight) prWeight = w;
+        if (r > bestReps) bestReps = r;
+        if (w > sessionTopWeight) sessionTopWeight = w;
+
+        const est = r === 1 ? w : w * (1 + r / 30);
+        if (est > sessionBest1RM) sessionBest1RM = est;
+      });
+
+      const d = new Date(sess.started_at);
+      chartPoints.push({
+        date: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
         est1RM: Math.round(sessionBest1RM),
         topWeight: sessionTopWeight,
       });
     });
 
-    let strengthGainPct = 0;
-    if (chartData.length >= 2 && chartData[0].est1RM > 0) {
-      const first = chartData[0].est1RM;
-      const latest = chartData[chartData.length - 1].est1RM;
-      strengthGainPct = Math.round(((latest - first) / first) * 100);
+    let gainPct = 0;
+    if (chartPoints.length >= 2 && chartPoints[0].est1RM > 0) {
+      const first = chartPoints[0].est1RM;
+      const latest = chartPoints[chartPoints.length - 1].est1RM;
+      gainPct = Math.round(((latest - first) / first) * 100);
     }
 
-    return { chartData, prWeight, prReps, strengthGainPct };
-  }, [filteredSessions, selectedExerciseId]);
+    return { chartPoints, prWeight, bestReps, gainPct };
+  }, [filteredSessions, sets, selectedExerciseId]);
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-5 pb-16">
+    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-5 pb-20">
       <div className="max-w-md mx-auto space-y-6">
-        <header className="flex items-center gap-3">
-          <Link href="/" className="p-2 rounded-xl bg-zinc-900 border border-zinc-800">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <h1 className="text-2xl font-bold">Progress &amp; Streaks</h1>
+        {/* Header */}
+        <header className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              className="p-2 rounded-xl bg-zinc-900 border border-zinc-800"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </Link>
+            <h1 className="text-2xl font-bold">View Progress</h1>
+          </div>
+
+          {/* Timeframe Switcher */}
+          <div className="flex rounded-xl bg-zinc-900 border border-zinc-800 p-1 text-xs font-semibold">
+            {(["30d", "90d", "all"] as Timeframe[]).map((tf) => (
+              <button
+                key={tf}
+                onClick={() => setTimeframe(tf)}
+                className={`px-2.5 py-1 rounded-lg uppercase transition ${
+                  timeframe === tf
+                    ? "bg-zinc-800 text-white"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
         </header>
 
+        {/* Streak Card + Rest Day Button */}
+        <section className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-orange-500/15 text-orange-400 flex items-center justify-center">
+              <Flame className="w-7 h-7 fill-orange-400/30" />
+            </div>
+            <div>
+              <p className="text-xs text-zinc-400">Current Streak</p>
+              <p className="text-2xl font-extrabold">
+                {streak} {streak === 1 ? "Day" : "Days"}
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={handleLogRestDay}
+            disabled={loggedToday || loggingRest}
+            className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+              loggedToday
+                ? "bg-emerald-950/50 border border-emerald-800/60 text-emerald-400"
+                : "bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
+            }`}
+          >
+            {loggedToday ? (
+              <>
+                <Check className="w-4 h-4" />
+                <span>Today Logged</span>
+              </>
+            ) : (
+              <>
+                <Coffee className="w-4 h-4 text-amber-400" />
+                <span>{loggingRest ? "Logging..." : "Log Rest Day"}</span>
+              </>
+            )}
+          </button>
+        </section>
+
         {loading ? (
-          <p className="text-zinc-500 text-center py-8 animate-pulse">Loading stats...</p>
+          <p className="text-center text-zinc-500 py-10 animate-pulse">
+            Loading progress...
+          </p>
         ) : (
           <>
-            {/* Streak & Rest Day Card */}
-            <section className="p-5 rounded-2xl bg-gradient-to-br from-orange-950/50 to-zinc-900 border border-orange-800/40 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="p-3 rounded-2xl bg-orange-500/20 text-orange-400">
-                  <Flame className="w-8 h-8 fill-orange-400" />
-                </div>
-                <div>
-                  <p className="text-3xl font-extrabold leading-none">
-                    {streak} <span className="text-base font-medium text-zinc-400">days</span>
-                  </p>
-                  <p className="text-xs text-zinc-400 mt-1">Current active streak</p>
-                </div>
-              </div>
-
-              {todayLoggedType ? (
-                <div className="px-3.5 py-2.5 rounded-xl bg-zinc-900/90 border border-zinc-700 text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
-                  <Check className="w-4 h-4" />
-                  <span>{todayLoggedType === "workout" ? "Workout Logged" : "Rest Logged"}</span>
-                </div>
-              ) : (
-                <button
-                  onClick={handleLogRestDay}
-                  disabled={loggingRest}
-                  className="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-sm font-semibold flex items-center gap-2 shrink-0"
-                >
-                  <Coffee className="w-4 h-4 text-amber-400" />
-                  <span>{loggingRest ? "Saving..." : "Log Rest Day"}</span>
-                </button>
-              )}
-            </section>
-
-            {/* Time Range Toggle */}
-            <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-zinc-900 border border-zinc-800">
-              {(["30d", "90d", "all"] as const).map((range) => (
-                <button
-                  key={range}
-                  onClick={() => setTimeRange(range)}
-                  className={`py-2 rounded-lg text-xs font-bold uppercase transition ${
-                    timeRange === range
-                      ? "bg-zinc-800 text-white"
-                      : "text-zinc-500 hover:text-zinc-300"
-                  }`}
-                >
-                  {range === "all" ? "All Time" : `Last ${range.toUpperCase()}`}
-                </button>
-              ))}
-            </div>
-
-            {/* Section 1: Full-Body Overall Gains */}
+            {/* Section 1: Gains Split by Muscle Group */}
             <section className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-4">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-emerald-400" />
-                <h2 className="font-bold text-lg">Full-Body Volume Gains</h2>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="w-5 h-5 text-emerald-400" />
+                  <h2 className="font-bold text-lg">
+                    {selectedMuscle === "All"
+                      ? "Full-Body Gains"
+                      : `${selectedMuscle} Gains`}
+                  </h2>
+                </div>
               </div>
 
+              {/* Muscle Group Filter Pills */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {MUSCLE_GROUPS.map((group) => (
+                  <button
+                    key={group}
+                    onClick={() => setSelectedMuscle(group)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
+                      selectedMuscle === group
+                        ? "bg-emerald-600 text-white"
+                        : "bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {group}
+                  </button>
+                ))}
+              </div>
+
+              {/* 3 Stat Boxes */}
               <div className="grid grid-cols-3 gap-2">
-                <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80">
                   <p className="text-[11px] text-zinc-500">Total Lifted</p>
                   <p className="text-base font-bold mt-0.5">
-                    {fullBodyMetrics.totalVolume >= 1000
-                      ? `${(fullBodyMetrics.totalVolume / 1000).toFixed(1)}k`
-                      : fullBodyMetrics.totalVolume}{" "}
-                    lb
+                    {muscleGainsStats.totalVolume >= 1000
+                      ? `${(muscleGainsStats.totalVolume / 1000).toFixed(1)}k lb`
+                      : `${muscleGainsStats.totalVolume} lb`}
                   </p>
                 </div>
-                <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
-                  <p className="text-[11px] text-zinc-500">Workouts</p>
-                  <p className="text-base font-bold mt-0.5">{fullBodyMetrics.totalWorkouts}</p>
+                <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80">
+                  <p className="text-[11px] text-zinc-500">Sessions</p>
+                  <p className="text-base font-bold mt-0.5">
+                    {muscleGainsStats.workoutCount}
+                  </p>
                 </div>
-                <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80">
                   <p className="text-[11px] text-zinc-500">Volume Growth</p>
                   <p
                     className={`text-base font-bold mt-0.5 ${
-                      fullBodyMetrics.growthPct >= 0 ? "text-emerald-400" : "text-red-400"
+                      muscleGainsStats.growthPct >= 0
+                        ? "text-emerald-400"
+                        : "text-red-400"
                     }`}
                   >
-                    {fullBodyMetrics.growthPct >= 0 ? "+" : ""}
-                    {fullBodyMetrics.growthPct}%
+                    {muscleGainsStats.growthPct >= 0 ? "+" : ""}
+                    {muscleGainsStats.growthPct}%
                   </p>
                 </div>
               </div>
 
-              {fullBodyMetrics.chartData.length < 2 ? (
-                <p className="text-xs text-zinc-500 text-center py-8 bg-zinc-950/60 rounded-xl">
-                  Complete at least 2 workouts in this timeframe to see your volume chart!
-                </p>
+              {/* Area Chart */}
+              {muscleGainsStats.chartPoints.length < 2 ? (
+                <div className="h-44 rounded-xl bg-zinc-950/60 border border-zinc-800/60 flex items-center justify-center p-4 text-center">
+                  <p className="text-xs text-zinc-500">
+                    Log at least 2{" "}
+                    {selectedMuscle === "All"
+                      ? "workouts"
+                      : `${selectedMuscle} sessions`}{" "}
+                    to plot your volume progression chart.
+                  </p>
+                </div>
               ) : (
                 <div className="h-52 w-full pt-2">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={fullBodyMetrics.chartData}>
+                    <AreaChart data={muscleGainsStats.chartPoints}>
                       <defs>
-                        <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
+                        <linearGradient id="volFill" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
                           <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-                      <XAxis dataKey="date" stroke="#71717a" fontSize={11} />
-                      <YAxis stroke="#71717a" fontSize={11} width={45} />
+                      <XAxis
+                        dataKey="date"
+                        stroke="#71717a"
+                        fontSize={11}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        stroke="#71717a"
+                        fontSize={11}
+                        tickLine={false}
+                        width={42}
+                      />
                       <Tooltip
                         contentStyle={{
                           backgroundColor: "#18181b",
@@ -351,10 +500,10 @@ export default function ProgressPage() {
                       <Area
                         type="monotone"
                         dataKey="volume"
-                        name="Session Volume (lbs)"
+                        name="Volume (lbs)"
                         stroke="#10b981"
                         strokeWidth={2.5}
-                        fill="url(#volGrad)"
+                        fill="url(#volFill)"
                       />
                     </AreaChart>
                   </ResponsiveContainer>
@@ -362,7 +511,7 @@ export default function ProgressPage() {
               )}
             </section>
 
-            {/* Section 2: Per-Exercise Progress */}
+            {/* Section 2: Per-Exercise Growth */}
             <section className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -372,13 +521,15 @@ export default function ProgressPage() {
               </div>
 
               {exercises.length === 0 ? (
-                <p className="text-xs text-zinc-500">Add exercises to a routine first.</p>
+                <p className="text-xs text-zinc-500">
+                  No exercises created yet. Add exercises in Add / Edit Workouts.
+                </p>
               ) : (
                 <>
                   <select
                     value={selectedExerciseId}
                     onChange={(e) => setSelectedExerciseId(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 font-semibold text-sm"
+                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-semibold focus:outline-none focus:border-purple-500"
                   >
                     {exercises.map((ex) => (
                       <option key={ex.id} value={ex.id}>
@@ -388,40 +539,57 @@ export default function ProgressPage() {
                   </select>
 
                   <div className="grid grid-cols-3 gap-2">
-                    <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                    <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80">
                       <p className="text-[11px] text-zinc-500">PR Weight</p>
-                      <p className="text-base font-bold mt-0.5">{exerciseMetrics.prWeight} lb</p>
+                      <p className="text-base font-bold mt-0.5">
+                        {exerciseProgressStats.prWeight} lb
+                      </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                    <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80">
                       <p className="text-[11px] text-zinc-500">Best Reps</p>
-                      <p className="text-base font-bold mt-0.5">{exerciseMetrics.prReps}</p>
+                      <p className="text-base font-bold mt-0.5">
+                        {exerciseProgressStats.bestReps}
+                      </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                    <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80">
                       <p className="text-[11px] text-zinc-500">Est. 1RM Gain</p>
                       <p
                         className={`text-base font-bold mt-0.5 ${
-                          exerciseMetrics.strengthGainPct >= 0
+                          exerciseProgressStats.gainPct >= 0
                             ? "text-purple-400"
                             : "text-red-400"
                         }`}
                       >
-                        {exerciseMetrics.strengthGainPct >= 0 ? "+" : ""}
-                        {exerciseMetrics.strengthGainPct}%
+                        {exerciseProgressStats.gainPct >= 0 ? "+" : ""}
+                        {exerciseProgressStats.gainPct}%
                       </p>
                     </div>
                   </div>
 
-                  {exerciseMetrics.chartData.length < 2 ? (
-                    <p className="text-xs text-zinc-500 text-center py-8 bg-zinc-950/60 rounded-xl">
-                      Log this exercise in at least 2 workouts in this timeframe to chart progress!
-                    </p>
+                  {exerciseProgressStats.chartPoints.length < 2 ? (
+                    <div className="h-44 rounded-xl bg-zinc-950/60 border border-zinc-800/60 flex items-center justify-center p-4 text-center">
+                      <p className="text-xs text-zinc-500">
+                        Log this exercise in at least 2 workouts to see your Est. 1RM
+                        and Top Weight progression.
+                      </p>
+                    </div>
                   ) : (
                     <div className="h-52 w-full pt-2">
                       <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={exerciseMetrics.chartData}>
+                        <LineChart data={exerciseProgressStats.chartPoints}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-                          <XAxis dataKey="date" stroke="#71717a" fontSize={11} />
-                          <YAxis stroke="#71717a" fontSize={11} width={40} />
+                          <XAxis
+                            dataKey="date"
+                            stroke="#71717a"
+                            fontSize={11}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            stroke="#71717a"
+                            fontSize={11}
+                            tickLine={false}
+                            width={42}
+                          />
                           <Tooltip
                             contentStyle={{
                               backgroundColor: "#18181b",
@@ -443,7 +611,7 @@ export default function ProgressPage() {
                             dataKey="topWeight"
                             name="Top Weight (lbs)"
                             stroke="#3b82f6"
-                            strokeWidth={2}
+                            strokeWidth={2.5}
                             dot={{ r: 3 }}
                           />
                         </LineChart>

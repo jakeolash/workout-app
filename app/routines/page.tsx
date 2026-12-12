@@ -26,6 +26,15 @@ type RoutineExerciseRow = {
   exercises: Exercise;
 };
 
+const MUSCLE_GROUP_OPTIONS = [
+  "Chest",
+  "Back",
+  "Shoulders",
+  "Biceps",
+  "Triceps",
+  "Legs",
+];
+
 export default function RoutinesPage() {
   const supabase = createClient();
   const [routines, setRoutines] = useState<Routine[]>([]);
@@ -150,7 +159,7 @@ export default function RoutinesPage() {
       .insert({
         user_id: user.id,
         name: exName.trim(),
-        muscle_group: exMuscle.trim() || "General",
+        muscle_group: exMuscle || "Chest",
         target_sets: Math.max(1, parseInt(exSets) || 3),
         target_reps: Math.max(1, parseInt(exReps) || 10),
         target_weight: Math.max(0, parseFloat(exWeight) || 0),
@@ -229,14 +238,14 @@ export default function RoutinesPage() {
           <header className="flex items-center justify-between">
             <button
               onClick={() => setSelectedRoutine(null)}
-              className="flex items-center gap-2 text-zinc-400 hover:text-white"
+              className="flex items-center gap-2 text-zinc-400 hover:text-white py-2"
             >
               <ArrowLeft className="w-5 h-5" />
               <span>All Routines</span>
             </button>
             <button
               onClick={() => handleDeleteRoutine(selectedRoutine.id)}
-              className="p-2 text-red-400 hover:bg-red-950/40 rounded-lg"
+              className="p-2 text-red-400 hover:bg-red-950/50 rounded-xl"
               title="Delete routine"
             >
               <Trash2 className="w-5 h-5" />
@@ -246,14 +255,14 @@ export default function RoutinesPage() {
           <div>
             <h1 className="text-2xl font-bold">{selectedRoutine.name}</h1>
             <p className="text-xs text-zinc-400 mt-1">
-              Editing sets, reps, or weight updates this exercise across all routines.
+              Weight, rep &amp; set edits sync automatically to all routines using that exercise.
             </p>
           </div>
 
-          {/* Current Exercises in Routine */}
+          {/* Exercises inside this routine */}
           <div className="space-y-3">
             {routineExercises.length === 0 && (
-              <p className="text-sm text-zinc-500 bg-zinc-900/50 border border-zinc-800 rounded-xl p-4">
+              <p className="text-sm text-zinc-500 p-4 rounded-xl bg-zinc-900/50 border border-zinc-800/60">
                 No exercises in this routine yet. Add one below.
               </p>
             )}
@@ -279,7 +288,7 @@ export default function RoutinesPage() {
                       <button
                         onClick={() => handleRemoveFromRoutine(row.id)}
                         className="p-1.5 text-zinc-500 hover:text-red-400"
-                        title="Remove from this routine"
+                        title="Remove from routine"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -288,37 +297,37 @@ export default function RoutinesPage() {
 
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="block text-[11px] text-zinc-400 mb-1">Sets</label>
+                      <label className="text-[11px] text-zinc-400 block mb-1">Sets</label>
                       <input
                         type="number"
                         inputMode="numeric"
-                        defaultValue={ex.target_sets}
-                        onBlur={(e) =>
+                        value={ex.target_sets}
+                        onChange={(e) =>
                           handleUpdateExerciseTargets(ex.id, "target_sets", e.target.value)
                         }
                         className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center font-semibold"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-zinc-400 mb-1">Reps</label>
+                      <label className="text-[11px] text-zinc-400 block mb-1">Reps</label>
                       <input
                         type="number"
                         inputMode="numeric"
-                        defaultValue={ex.target_reps}
-                        onBlur={(e) =>
+                        value={ex.target_reps}
+                        onChange={(e) =>
                           handleUpdateExerciseTargets(ex.id, "target_reps", e.target.value)
                         }
                         className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center font-semibold"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-zinc-400 mb-1">Weight (lbs)</label>
+                      <label className="text-[11px] text-zinc-400 block mb-1">Weight (lbs)</label>
                       <input
                         type="number"
                         step="0.5"
                         inputMode="decimal"
-                        defaultValue={ex.target_weight}
-                        onBlur={(e) =>
+                        value={ex.target_weight}
+                        onChange={(e) =>
                           handleUpdateExerciseTargets(ex.id, "target_weight", e.target.value)
                         }
                         className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center font-semibold"
@@ -330,28 +339,28 @@ export default function RoutinesPage() {
             })}
           </div>
 
-          {/* Add From Existing Exercise Library (with permanent delete button) */}
+          {/* Add existing exercise from master library */}
           {availableExercises.length > 0 && (
             <div className="space-y-2 pt-2">
-              <h2 className="text-sm font-semibold text-zinc-300">Add Existing Exercise</h2>
+              <h2 className="text-sm font-semibold text-zinc-400">Add Existing Exercise</h2>
               <div className="flex flex-wrap gap-2">
                 {availableExercises.map((ex) => (
                   <div
                     key={ex.id}
-                    className="flex items-center rounded-xl bg-zinc-900 border border-zinc-800 overflow-hidden"
+                    className="inline-flex items-center rounded-xl bg-zinc-900 border border-zinc-800 overflow-hidden"
                   >
                     <button
                       onClick={() => handleAddExistingExercise(ex.id)}
-                      className="px-3.5 py-2 hover:bg-zinc-800/80 text-sm flex items-center gap-1.5"
+                      className="px-3 py-2 hover:bg-zinc-800 text-sm flex items-center gap-1.5"
                     >
-                      <Plus className="w-4 h-4 text-blue-400" />
+                      <Plus className="w-3.5 h-3.5 text-blue-400" />
                       <span>{ex.name}</span>
-                      <span className="text-xs text-zinc-500">({ex.target_weight}lb)</span>
+                      <span className="text-xs text-zinc-500">({ex.muscle_group})</span>
                     </button>
                     <button
                       onClick={() => handleDeleteMasterExercise(ex)}
-                      className="px-2.5 py-2 border-l border-zinc-800 text-zinc-500 hover:text-red-400 hover:bg-red-950/30"
-                      title={`Delete ${ex.name} permanently`}
+                      className="px-2 py-2 text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border-l border-zinc-800"
+                      title={`Delete ${ex.name}`}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -361,88 +370,92 @@ export default function RoutinesPage() {
             </div>
           )}
 
-          {/* Create Brand New Exercise */}
-          <div className="pt-2">
-            {!showNewExForm ? (
-              <button
-                onClick={() => setShowNewExForm(true)}
-                className="w-full h-12 rounded-xl bg-blue-600 hover:bg-blue-500 font-semibold flex items-center justify-center gap-2"
-              >
-                <Plus className="w-5 h-5" />
-                <span>Create New Exercise</span>
-              </button>
-            ) : (
-              <form
-                onSubmit={handleCreateAndAddExercise}
-                className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-3"
-              >
-                <h3 className="font-semibold text-sm">New Exercise</h3>
-                <input
-                  type="text"
-                  placeholder="Exercise name (e.g. Bench Press)"
-                  value={exName}
-                  onChange={(e) => setExName(e.target.value)}
-                  required
-                  className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800"
-                />
-                <input
-                  type="text"
-                  placeholder="Muscle group (e.g. Chest, Back, Legs)"
+          {/* Create brand-new exercise */}
+          {!showNewExForm ? (
+            <button
+              onClick={() => setShowNewExForm(true)}
+              className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-semibold flex items-center justify-center gap-2"
+            >
+              <Plus className="w-5 h-5" /> Create New Exercise
+            </button>
+          ) : (
+            <form
+              onSubmit={handleCreateAndAddExercise}
+              className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-3"
+            >
+              <h3 className="font-semibold">New Exercise</h3>
+              <input
+                type="text"
+                placeholder="Exercise name (e.g. Bench Press)"
+                value={exName}
+                onChange={(e) => setExName(e.target.value)}
+                required
+                className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800"
+              />
+              <div>
+                <label className="text-[11px] text-zinc-400 block mb-1">Muscle Group</label>
+                <select
                   value={exMuscle}
                   onChange={(e) => setExMuscle(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800"
-                />
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Sets</label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={exSets}
-                      onChange={(e) => setExSets(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Reps</label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={exReps}
-                      onChange={(e) => setExReps(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Weight</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      inputMode="decimal"
-                      value={exWeight}
-                      onChange={(e) => setExWeight(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
-                    />
-                  </div>
+                  className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100"
+                >
+                  {MUSCLE_GROUP_OPTIONS.map((group) => (
+                    <option key={group} value={group}>
+                      {group}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[11px] text-zinc-400 block mb-1">Sets</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={exSets}
+                    onChange={(e) => setExSets(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
+                  />
                 </div>
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewExForm(false)}
-                    className="flex-1 h-11 rounded-xl bg-zinc-800 font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 h-11 rounded-xl bg-blue-600 hover:bg-blue-500 font-semibold"
-                  >
-                    Save &amp; Add
-                  </button>
+                <div>
+                  <label className="text-[11px] text-zinc-400 block mb-1">Reps</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={exReps}
+                    onChange={(e) => setExReps(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
+                  />
                 </div>
-              </form>
-            )}
-          </div>
+                <div>
+                  <label className="text-[11px] text-zinc-400 block mb-1">Weight (lbs)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    inputMode="decimal"
+                    value={exWeight}
+                    onChange={(e) => setExWeight(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
+                  />
+                </div>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowNewExForm(false)}
+                  className="flex-1 h-11 rounded-xl bg-zinc-800 text-zinc-300 font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 h-11 rounded-xl bg-blue-600 font-semibold"
+                >
+                  Save &amp; Add
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </main>
     );
