@@ -21,7 +21,7 @@ type SetEntry = {
 };
 
 type ActiveExercise = {
-  id: string;
+  id: string; // master exercises.id
   name: string;
   target_sets: number;
   target_weight: number;
@@ -41,7 +41,6 @@ function ActiveWorkoutContent() {
   const [loading, setLoading] = useState(true);
   const [finishing, setFinishing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [usesTargetPrefix, setUsesTargetPrefix] = useState(true);
 
   const wakeLockRef = useRef<any>(null);
   const startTimeRef = useRef<number | null>(null);
@@ -125,6 +124,7 @@ function ActiveWorkoutContent() {
     };
   }, []);
 
+  // Load routine and join routine_exercises -> exercises
   useEffect(() => {
     if (!routineId) return;
 
@@ -144,55 +144,48 @@ function ActiveWorkoutContent() {
 
       if (routine) setRoutineName(routine.name);
 
-      const { data: exData, error: exError } = await (
-        supabase.from("exercises") as any
+      const { data: reData, error: reError } = await (
+        supabase.from("routine_exercises") as any
       )
-        .select("*")
-        .eq("routine_id", routineId);
+        .select("id, order_index, exercise_id, exercises(*)")
+        .eq("routine_id", routineId)
+        .order("order_index", { ascending: true });
 
-      if (exError) {
-        setLoadError(exError.message);
+      if (reError) {
+        setLoadError(reError.message);
         setLoading(false);
         return;
       }
 
-      if (exData && exData.length > 0) {
-        const sorted = [...exData].sort((a: any, b: any) => {
-          if (a.order_index !== undefined && b.order_index !== undefined) {
-            return a.order_index - b.order_index;
-          }
-          if (a.created_at && b.created_at) {
-            return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-          }
-          return 0;
-        });
+      if (reData && reData.length > 0) {
+        const mapped: ActiveExercise[] = reData
+          .filter((row: any) => row.exercises)
+          .map((row: any) => {
+            const ex = row.exercises;
+            const count = Math.max(1, Number(ex.target_sets) || 3);
+            const defaultWeight =
+              ex.target_weight !== null && ex.target_weight !== undefined
+                ? String(ex.target_weight)
+                : "";
+            const defaultReps =
+              ex.target_reps !== null && ex.target_reps !== undefined
+                ? String(ex.target_reps)
+                : "";
 
-        const hasTargetPrefix = sorted[0].target_sets !== undefined;
-        setUsesTargetPrefix(hasTargetPrefix);
-
-        const mapped: ActiveExercise[] = sorted.map((ex: any) => {
-          const rawSets = hasTargetPrefix ? ex.target_sets : ex.sets;
-          const rawWeight = hasTargetPrefix ? ex.target_weight : ex.weight;
-          const rawReps = hasTargetPrefix ? ex.target_reps : ex.reps;
-
-          const count = Math.max(1, Number(rawSets) || 3);
-          const defaultWeight = rawWeight ? String(rawWeight) : "";
-          const defaultReps = rawReps ? String(rawReps) : "";
-
-          return {
-            id: ex.id,
-            name: ex.name,
-            target_sets: count,
-            target_weight: Number(rawWeight) || 0,
-            target_reps: Number(rawReps) || 0,
-            sets: Array.from({ length: count }, (_, i) => ({
-              setNumber: i + 1,
-              weight: defaultWeight,
-              reps: defaultReps,
-              completed: false,
-            })),
-          };
-        });
+            return {
+              id: ex.id,
+              name: ex.name,
+              target_sets: count,
+              target_weight: Number(ex.target_weight) || 0,
+              target_reps: Number(ex.target_reps) || 0,
+              sets: Array.from({ length: count }, (_, i) => ({
+                setNumber: i + 1,
+                weight: defaultWeight,
+                reps: defaultReps,
+                completed: false,
+              })),
+            };
+          });
         setExercises(mapped);
       }
 
@@ -202,30 +195,14 @@ function ActiveWorkoutContent() {
     loadWorkout();
   }, [routineId, router, supabase]);
 
-  async function syncExerciseTargetsAcrossRoutines(
-    exerciseName: string,
-    updates: { sets?: number; weight?: number; reps?: number }
+  // Update the master exercises row so changes automatically reflect across ALL routines
+  async function syncMasterExerciseTargets(
+    exerciseId: string,
+    updates: { target_sets?: number; target_weight?: number; target_reps?: number }
   ) {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return;
-
-    const dbPayload: Record<string, number> = {};
-    if (updates.sets !== undefined) {
-      dbPayload[usesTargetPrefix ? "target_sets" : "sets"] = updates.sets;
-    }
-    if (updates.weight !== undefined) {
-      dbPayload[usesTargetPrefix ? "target_weight" : "weight"] = updates.weight;
-    }
-    if (updates.reps !== undefined) {
-      dbPayload[usesTargetPrefix ? "target_reps" : "reps"] = updates.reps;
-    }
-
     await (supabase.from("exercises") as any)
-      .update(dbPayload)
-      .eq("user_id", user.id)
-      .ilike("name", exerciseName.trim());
+      .update(updates)
+      .eq("id", exerciseId);
   }
 
   function handleSetInputChange(
@@ -260,6 +237,7 @@ function ActiveWorkoutContent() {
           if (j === setIndex) {
             return { ...s, completed: nextCompleted };
           }
+          // Auto-fill remaining uncompleted sets with your pushed weight/reps
           if (nextCompleted && j > setIndex && !s.completed && w > 0 && r > 0) {
             return {
               ...s,
@@ -280,10 +258,10 @@ function ActiveWorkoutContent() {
     );
 
     if (nextCompleted && (w > 0 || r > 0)) {
-      const payload: { weight?: number; reps?: number } = {};
-      if (w > 0) payload.weight = w;
-      if (r > 0) payload.reps = r;
-      await syncExerciseTargetsAcrossRoutines(targetEx.name, payload);
+      const payload: { target_weight?: number; target_reps?: number } = {};
+      if (w > 0) payload.target_weight = w;
+      if (r > 0) payload.target_reps = r;
+      await syncMasterExerciseTargets(targetEx.id, payload);
     }
   }
 
@@ -312,8 +290,8 @@ function ActiveWorkoutContent() {
       })
     );
 
-    await syncExerciseTargetsAcrossRoutines(targetEx.name, {
-      sets: newSetCount,
+    await syncMasterExerciseTargets(targetEx.id, {
+      target_sets: newSetCount,
     });
   }
 
@@ -334,8 +312,8 @@ function ActiveWorkoutContent() {
       })
     );
 
-    await syncExerciseTargetsAcrossRoutines(targetEx.name, {
-      sets: newSetCount,
+    await syncMasterExerciseTargets(targetEx.id, {
+      target_sets: newSetCount,
     });
   }
 
@@ -355,6 +333,7 @@ function ActiveWorkoutContent() {
     }
 
     const completedSetsPayload: {
+      exercise_id: string;
       exercise_name: string;
       set_number: number;
       weight: number;
@@ -365,6 +344,7 @@ function ActiveWorkoutContent() {
       ex.sets.forEach((s) => {
         if (s.completed) {
           completedSetsPayload.push({
+            exercise_id: ex.id,
             exercise_name: ex.name,
             set_number: s.setNumber,
             weight: parseFloat(s.weight) || 0,
@@ -409,6 +389,7 @@ function ActiveWorkoutContent() {
     const setsToInsert = completedSetsPayload.map((item) => ({
       session_id: sessionData.id,
       user_id: user.id,
+      exercise_id: item.exercise_id,
       exercise_name: item.exercise_name,
       set_number: item.set_number,
       weight: item.weight,
