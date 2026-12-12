@@ -83,7 +83,7 @@ function normalizeMuscleGroup(
   return null;
 }
 
-function getLocalDateStr(dateObj = new Date()) {
+function getLocalDateStr(dateObj: Date) {
   return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(
     2,
     "0"
@@ -100,7 +100,8 @@ export default function ProgressPage() {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
   const [sets, setSets] = useState<WorkoutSet[]>([]);
-  const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
+  const [streak, setStreak] = useState(0);
+  const [loggedToday, setLoggedToday] = useState(false);
 
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>("");
   const [loggingRest, setLoggingRest] = useState(false);
@@ -134,33 +135,35 @@ export default function ProgressPage() {
     }
     if (sessData) setSessions(sessData);
     if (setData) setSets(setData);
-    if (logData) setDailyLogs(logData);
+
+    // Compute streak inside useEffect/callback so new Date() never runs during static prerender
+    if (logData) {
+      const logs = logData as DailyLog[];
+      const uniqueDates = new Set(logs.map((l) => l.log_date));
+      const todayStr = getLocalDateStr(new Date());
+      const hasToday = uniqueDates.has(todayStr);
+
+      const cursor = new Date();
+      if (!hasToday) {
+        cursor.setDate(cursor.getDate() - 1);
+      }
+
+      let count = 0;
+      while (uniqueDates.has(getLocalDateStr(cursor))) {
+        count++;
+        cursor.setDate(cursor.getDate() - 1);
+      }
+
+      setStreak(count);
+      setLoggedToday(hasToday);
+    }
+
     setLoading(false);
   }, [supabase]);
 
   useEffect(() => {
     loadProgressData();
   }, [loadProgressData]);
-
-  // Calculate consecutive-day streak from daily_logs
-  const { streak, loggedToday } = useMemo(() => {
-    const uniqueDates = new Set(dailyLogs.map((l) => l.log_date));
-    const todayStr = getLocalDateStr(new Date());
-    const hasToday = uniqueDates.has(todayStr);
-
-    const cursor = new Date();
-    if (!hasToday) {
-      cursor.setDate(cursor.getDate() - 1);
-    }
-
-    let count = 0;
-    while (uniqueDates.has(getLocalDateStr(cursor))) {
-      count++;
-      cursor.setDate(cursor.getDate() - 1);
-    }
-
-    return { streak: count, loggedToday: hasToday };
-  }, [dailyLogs]);
 
   async function handleLogRestDay() {
     setLoggingRest(true);
@@ -190,9 +193,12 @@ export default function ProgressPage() {
 
   // Filter sessions by timeframe
   const filteredSessions = useMemo(() => {
-    if (timeframe === "all") return sessions;
+    if (timeframe === "all" || sessions.length === 0) return sessions;
     const days = timeframe === "30d" ? 30 : 90;
-    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    const latestSessionMs = Math.max(
+      ...sessions.map((s) => new Date(s.started_at).getTime())
+    );
+    const cutoff = latestSessionMs - days * 24 * 60 * 60 * 1000;
     return sessions.filter((s) => new Date(s.started_at).getTime() >= cutoff);
   }, [sessions, timeframe]);
 
