@@ -23,7 +23,6 @@ type SetEntry = {
 type ActiveExercise = {
   id: string;
   name: string;
-  order_index: number;
   target_sets: number;
   target_weight: number;
   target_reps: number;
@@ -34,18 +33,20 @@ export default function ActiveWorkoutPage() {
   const params = useParams();
   const router = useRouter();
   const supabase = createClient();
-  const routineId = params.id as string;
+  const routineId = (params?.id as string) ?? "";
 
   const [routineName, setRoutineName] = useState("Workout");
   const [exercises, setExercises] = useState<ActiveExercise[]>([]);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [loading, setLoading] = useState(true);
   const [finishing, setFinishing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Track whether your DB columns are named target_sets or sets
+  const [usesTargetPrefix, setUsesTargetPrefix] = useState(true);
 
   const wakeLockRef = useRef<any>(null);
   const timerStorageKey = `workout_start_${routineId}`;
 
-  // Format elapsed seconds into MM:SS or HH:MM:SS
   function formatDuration(totalSec: number) {
     const hrs = Math.floor(totalSec / 3600);
     const mins = Math.floor((totalSec % 3600) / 60);
@@ -56,26 +57,24 @@ export default function ActiveWorkoutPage() {
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }
 
-  // Keep screen awake during workout if supported
   useEffect(() => {
     async function requestWakeLock() {
       try {
         if ("wakeLock" in navigator) {
           wakeLockRef.current = await (navigator as any).wakeLock.request("screen");
         }
-      } catch {
-        // Ignore if battery saver blocks wake lock
-      }
+      } catch {}
     }
     requestWakeLock();
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         requestWakeLock();
-        // Immediately recalculate wall-clock time on return
         const savedStart = localStorage.getItem(timerStorageKey);
         if (savedStart) {
-          setElapsedSeconds(Math.max(0, Math.floor((Date.now() - Number(savedStart)) / 1000)));
+          setElapsedSeconds(
+            Math.max(0, Math.floor((Date.now() - Number(savedStart)) / 1000))
+          );
         }
       }
     };
@@ -89,8 +88,8 @@ export default function ActiveWorkoutPage() {
     };
   }, [timerStorageKey]);
 
-  // Wall-clock persistent timer (never pauses when app is backgrounded)
   useEffect(() => {
+    if (!routineId) return;
     let startTimestamp = Number(localStorage.getItem(timerStorageKey));
     if (!startTimestamp || Number.isNaN(startTimestamp)) {
       startTimestamp = Date.now();
@@ -104,10 +103,11 @@ export default function ActiveWorkoutPage() {
     updateClock();
     const interval = setInterval(updateClock, 1000);
     return () => clearInterval(interval);
-  }, [timerStorageKey]);
+  }, [routineId, timerStorageKey]);
 
-  // Load routine and exercises
   useEffect(() => {
+    if (!routineId) return;
+
     async function loadWorkout() {
       const {
         data: { user },
@@ -124,24 +124,49 @@ export default function ActiveWorkoutPage() {
 
       if (routine) setRoutineName(routine.name);
 
-      const { data: exData } = await (supabase.from("exercises") as any)
+      // Query without assuming an order_index column name
+      const { data: exData, error: exError } = await (
+        supabase.from("exercises") as any
+      )
         .select("*")
-        .eq("routine_id", routineId)
-        .order("order_index", { ascending: true });
+        .eq("routine_id", routineId);
 
-      if (exData) {
-        const mapped: ActiveExercise[] = exData.map((ex: any) => {
-          const count = Math.max(1, Number(ex.target_sets) || 3);
-          const defaultWeight = ex.target_weight ? String(ex.target_weight) : "";
-          const defaultReps = ex.target_reps ? String(ex.target_reps) : "";
+      if (exError) {
+        setLoadError(exError.message);
+        setLoading(false);
+        return;
+      }
+
+      if (exData && exData.length > 0) {
+        // Sort client-side by whichever ordering column exists
+        const sorted = [...exData].sort((a: any, b: any) => {
+          if (a.order_index !== undefined && b.order_index !== undefined) {
+            return a.order_index - b.order_index;
+          }
+          if (a.created_at && b.created_at) {
+            return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+          }
+          return 0;
+        });
+
+        const hasTargetPrefix = sorted[0].target_sets !== undefined;
+        setUsesTargetPrefix(hasTargetPrefix);
+
+        const mapped: ActiveExercise[] = sorted.map((ex: any) => {
+          const rawSets = hasTargetPrefix ? ex.target_sets : ex.sets;
+          const rawWeight = hasTargetPrefix ? ex.target_weight : ex.weight;
+          const rawReps = hasTargetPrefix ? ex.target_reps : ex.reps;
+
+          const count = Math.max(1, Number(rawSets) || 3);
+          const defaultWeight = rawWeight ? String(rawWeight) : "";
+          const defaultReps = rawReps ? String(rawReps) : "";
 
           return {
             id: ex.id,
             name: ex.name,
-            order_index: ex.order_index,
             target_sets: count,
-            target_weight: Number(ex.target_weight) || 0,
-            target_reps: Number(ex.target_reps) || 0,
+            target_weight: Number(rawWeight) || 0,
+            target_reps: Number(rawReps) || 0,
             sets: Array.from({ length: count }, (_, i) => ({
               setNumber: i + 1,
               weight: defaultWeight,
@@ -159,23 +184,32 @@ export default function ActiveWorkoutPage() {
     loadWorkout();
   }, [routineId, router, supabase]);
 
-  // Sync updated targets across all routines sharing this exercise name
   async function syncExerciseTargetsAcrossRoutines(
     exerciseName: string,
-    updates: { target_sets?: number; target_weight?: number; target_reps?: number }
+    updates: { sets?: number; weight?: number; reps?: number }
   ) {
     const {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return;
 
+    const dbPayload: Record<string, number> = {};
+    if (updates.sets !== undefined) {
+      dbPayload[usesTargetPrefix ? "target_sets" : "sets"] = updates.sets;
+    }
+    if (updates.weight !== undefined) {
+      dbPayload[usesTargetPrefix ? "target_weight" : "weight"] = updates.weight;
+    }
+    if (updates.reps !== undefined) {
+      dbPayload[usesTargetPrefix ? "target_reps" : "reps"] = updates.reps;
+    }
+
     await (supabase.from("exercises") as any)
-      .update(updates)
+      .update(dbPayload)
       .eq("user_id", user.id)
       .ilike("name", exerciseName.trim());
   }
 
-  // Update weight or reps input for a specific set
   function handleSetInputChange(
     exIndex: number,
     setIndex: number,
@@ -193,7 +227,6 @@ export default function ActiveWorkoutPage() {
     );
   }
 
-  // Toggle set completion & sync progressive overload targets if weight/reps changed
   async function handleToggleSetComplete(exIndex: number, setIndex: number) {
     const targetEx = exercises[exIndex];
     const targetSet = targetEx.sets[setIndex];
@@ -209,7 +242,6 @@ export default function ActiveWorkoutPage() {
           if (j === setIndex) {
             return { ...s, completed: nextCompleted };
           }
-          // Auto-fill subsequent uncompleted sets with the new pushed weight/reps
           if (nextCompleted && j > setIndex && !s.completed && w > 0 && r > 0) {
             return {
               ...s,
@@ -230,14 +262,13 @@ export default function ActiveWorkoutPage() {
     );
 
     if (nextCompleted && (w > 0 || r > 0)) {
-      const payload: { target_weight?: number; target_reps?: number } = {};
-      if (w > 0) payload.target_weight = w;
-      if (r > 0) payload.target_reps = r;
+      const payload: { weight?: number; reps?: number } = {};
+      if (w > 0) payload.weight = w;
+      if (r > 0) payload.reps = r;
       await syncExerciseTargetsAcrossRoutines(targetEx.name, payload);
     }
   }
 
-  // Add a set mid-workout and sync new set count
   async function handleAddSet(exIndex: number) {
     const targetEx = exercises[exIndex];
     const lastSet = targetEx.sets[targetEx.sets.length - 1];
@@ -253,7 +284,8 @@ export default function ActiveWorkoutPage() {
             ...ex.sets,
             {
               setNumber: newSetCount,
-              weight: lastSet?.weight ?? (ex.target_weight ? String(ex.target_weight) : ""),
+              weight:
+                lastSet?.weight ?? (ex.target_weight ? String(ex.target_weight) : ""),
               reps: lastSet?.reps ?? (ex.target_reps ? String(ex.target_reps) : ""),
               completed: false,
             },
@@ -263,11 +295,10 @@ export default function ActiveWorkoutPage() {
     );
 
     await syncExerciseTargetsAcrossRoutines(targetEx.name, {
-      target_sets: newSetCount,
+      sets: newSetCount,
     });
   }
 
-  // Remove the last set mid-workout and sync new set count
   async function handleRemoveLastSet(exIndex: number) {
     const targetEx = exercises[exIndex];
     if (targetEx.sets.length <= 1) return;
@@ -286,11 +317,10 @@ export default function ActiveWorkoutPage() {
     );
 
     await syncExerciseTargetsAcrossRoutines(targetEx.name, {
-      target_sets: newSetCount,
+      sets: newSetCount,
     });
   }
 
-  // Finish Workout: save session + completed sets, log streak, clear timer, redirect home
   async function handleFinishWorkout() {
     setFinishing(true);
     const {
@@ -373,7 +403,6 @@ export default function ActiveWorkoutPage() {
       return;
     }
 
-    // Record workout day for streak tracking
     const today = new Date();
     const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
       2,
@@ -389,7 +418,6 @@ export default function ActiveWorkoutPage() {
       { onConflict: "user_id,log_date,type" }
     );
 
-    // Clear persistent timer only when Finish Workout is pressed
     localStorage.removeItem(timerStorageKey);
     router.push("/");
   }
@@ -397,7 +425,6 @@ export default function ActiveWorkoutPage() {
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100 p-5 pb-28">
       <div className="max-w-md mx-auto space-y-6">
-        {/* Sticky Top Timer Bar */}
         <header className="sticky top-0 z-10 bg-zinc-950/90 backdrop-blur py-3 border-b border-zinc-900 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
@@ -427,11 +454,14 @@ export default function ActiveWorkoutPage() {
           </button>
         </header>
 
-        {/* Exercises List */}
         {loading ? (
           <p className="text-center text-zinc-500 py-10 animate-pulse">
             Loading workout...
           </p>
+        ) : loadError ? (
+          <div className="p-5 rounded-2xl bg-red-950/40 border border-red-800 text-sm text-red-300">
+            Database query error: {loadError}
+          </div>
         ) : exercises.length === 0 ? (
           <div className="p-6 rounded-2xl bg-zinc-900 border border-zinc-800 text-center space-y-3">
             <p className="text-zinc-400 text-sm">
@@ -458,7 +488,6 @@ export default function ActiveWorkoutPage() {
                   </span>
                 </div>
 
-                {/* Column Headers */}
                 <div className="grid grid-cols-12 gap-2 text-[11px] font-semibold text-zinc-500 px-1">
                   <div className="col-span-2">SET</div>
                   <div className="col-span-4">LBS</div>
@@ -466,7 +495,6 @@ export default function ActiveWorkoutPage() {
                   <div className="col-span-2 text-center">DONE</div>
                 </div>
 
-                {/* Set Rows */}
                 <div className="space-y-2">
                   {ex.sets.map((s, setIndex) => (
                     <div
@@ -536,7 +564,6 @@ export default function ActiveWorkoutPage() {
                   ))}
                 </div>
 
-                {/* Add / Remove Set Controls */}
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     type="button"
