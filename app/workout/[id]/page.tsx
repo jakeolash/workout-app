@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback } from "react";
+import { Suspense, useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
@@ -29,7 +29,7 @@ type ActiveExercise = {
   sets: SetEntry[];
 };
 
-export default function ActiveWorkoutPage() {
+function ActiveWorkoutContent() {
   const params = useParams();
   const router = useRouter();
   const supabase = createClient();
@@ -56,29 +56,22 @@ export default function ActiveWorkoutPage() {
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }
 
-  // Helper that always returns exact elapsed seconds from the true start timestamp
   const getExactElapsedSeconds = useCallback(() => {
-    if (!routineId) return 0;
+    if (!routineId || typeof window === "undefined") return 0;
     const key = `workout_start_${routineId}`;
 
-    if (!startTimeRef.current) {
-      const stored = localStorage.getItem(key);
-      const parsed = stored ? Number(stored) : NaN;
-      if (!Number.isNaN(parsed) && parsed > 0) {
-        startTimeRef.current = parsed;
-      } else {
-        const now = Date.now();
-        startTimeRef.current = now;
-        try {
-          localStorage.setItem(key, String(now));
-        } catch {}
-      }
+    let startMs = Number(window.localStorage.getItem(key));
+    if (!startMs || Number.isNaN(startMs)) {
+      startMs = startTimeRef.current ?? Date.now();
+      try {
+        window.localStorage.setItem(key, String(startMs));
+      } catch {}
     }
 
-    return Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000));
+    startTimeRef.current = startMs;
+    return Math.max(0, Math.floor((Date.now() - startMs) / 1000));
   }, [routineId]);
 
-  // Persistent wall-clock timer + visibility/focus listeners for mobile Safari
   useEffect(() => {
     if (!routineId) return;
 
@@ -107,7 +100,6 @@ export default function ActiveWorkoutPage() {
     };
   }, [routineId, getExactElapsedSeconds]);
 
-  // Screen wake lock
   useEffect(() => {
     async function requestWakeLock() {
       try {
@@ -133,7 +125,6 @@ export default function ActiveWorkoutPage() {
     };
   }, []);
 
-  // Load routine and exercises
   useEffect(() => {
     if (!routineId) return;
 
@@ -622,5 +613,19 @@ export default function ActiveWorkoutPage() {
         )}
       </div>
     </main>
+  );
+}
+
+export default function ActiveWorkoutPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-zinc-950 text-zinc-100 p-5 flex items-center justify-center">
+          <p className="text-zinc-500 animate-pulse">Loading workout...</p>
+        </main>
+      }
+    >
+      <ActiveWorkoutContent />
+    </Suspense>
   );
 }

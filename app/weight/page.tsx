@@ -99,7 +99,6 @@ export default function WeightTrackerPage() {
           <h1 className="text-2xl font-bold">Body Weight</h1>
         </header>
 
-        {/* Quick-Log Form */}
         <form
           onSubmit={handleLogWeight}
           className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-4"
@@ -125,7 +124,6 @@ export default function WeightTrackerPage() {
           </div>
         </form>
 
-        {/* Summary Stats */}
         {logs.length > 0 && (
           <div className="grid grid-cols-2 gap-3">
             <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800">
@@ -150,7 +148,6 @@ export default function WeightTrackerPage() {
           </div>
         )}
 
-        {/* Recent History */}
         <div className="space-y-2.5">
           <h2 className="text-sm font-semibold text-zinc-400">Recent Entries</h2>
           {loading ? (
