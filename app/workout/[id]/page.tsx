@@ -334,7 +334,6 @@ function ActiveWorkoutContent() {
 
     const completedSetsPayload: {
       exercise_id: string;
-      exercise_name: string;
       set_number: number;
       weight: number;
       reps: number;
@@ -345,7 +344,6 @@ function ActiveWorkoutContent() {
         if (s.completed) {
           completedSetsPayload.push({
             exercise_id: ex.id,
-            exercise_name: ex.name,
             set_number: s.setNumber,
             weight: parseFloat(s.weight) || 0,
             reps: parseInt(s.reps, 10) || 0,
@@ -374,7 +372,9 @@ function ActiveWorkoutContent() {
       .insert({
         user_id: user.id,
         routine_id: routineId,
-        routine_name: routineName,
+        started_at: new Date(
+          Date.now() - finalDurationSeconds * 1000
+        ).toISOString(),
         duration_seconds: finalDurationSeconds,
       })
       .select("id")
@@ -388,9 +388,7 @@ function ActiveWorkoutContent() {
 
     const setsToInsert = completedSetsPayload.map((item) => ({
       session_id: sessionData.id,
-      user_id: user.id,
       exercise_id: item.exercise_id,
-      exercise_name: item.exercise_name,
       set_number: item.set_number,
       weight: item.weight,
       reps: item.reps,
