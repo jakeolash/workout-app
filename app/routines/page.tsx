@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { ArrowLeft, Plus, Trash2, Check, ChevronRight, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Plus,
+  Trash2,
+  Check,
+  ChevronRight,
+  X,
+  BookOpen,
+  Search,
+} from "lucide-react";
 
 type Exercise = {
   id: string;
@@ -26,6 +35,14 @@ type RoutineExerciseRow = {
   exercises: Exercise;
 };
 
+type PresetExercise = {
+  name: string;
+  muscle_group: string;
+  target_sets: number;
+  target_reps: number;
+  target_weight: number;
+};
+
 const MUSCLE_GROUP_OPTIONS = [
   "Chest",
   "Back",
@@ -33,6 +50,61 @@ const MUSCLE_GROUP_OPTIONS = [
   "Biceps",
   "Triceps",
   "Legs",
+  "Abs",
+];
+
+const PRESET_EXERCISES: PresetExercise[] = [
+  // Chest
+  { name: "Barbell Bench Press", muscle_group: "Chest", target_sets: 3, target_reps: 8, target_weight: 135 },
+  { name: "Incline Dumbbell Press", muscle_group: "Chest", target_sets: 3, target_reps: 10, target_weight: 50 },
+  { name: "Cable Chest Fly", muscle_group: "Chest", target_sets: 3, target_reps: 12, target_weight: 30 },
+  { name: "Machine Chest Press", muscle_group: "Chest", target_sets: 3, target_reps: 10, target_weight: 90 },
+  { name: "Dips", muscle_group: "Chest", target_sets: 3, target_reps: 10, target_weight: 0 },
+
+  // Back
+  { name: "Lat Pulldown", muscle_group: "Back", target_sets: 3, target_reps: 10, target_weight: 100 },
+  { name: "Seated Cable Row", muscle_group: "Back", target_sets: 3, target_reps: 10, target_weight: 100 },
+  { name: "Barbell Bent-Over Row", muscle_group: "Back", target_sets: 3, target_reps: 8, target_weight: 115 },
+  { name: "Single-Arm Dumbbell Row", muscle_group: "Back", target_sets: 3, target_reps: 10, target_weight: 50 },
+  { name: "Pull-Ups", muscle_group: "Back", target_sets: 3, target_reps: 8, target_weight: 0 },
+
+  // Shoulders
+  { name: "Dumbbell Shoulder Press", muscle_group: "Shoulders", target_sets: 3, target_reps: 10, target_weight: 40 },
+  { name: "Dumbbell Lateral Raise", muscle_group: "Shoulders", target_sets: 3, target_reps: 15, target_weight: 20 },
+  { name: "Cable Lateral Raise", muscle_group: "Shoulders", target_sets: 3, target_reps: 15, target_weight: 15 },
+  { name: "Reverse Pec Deck Fly", muscle_group: "Shoulders", target_sets: 3, target_reps: 12, target_weight: 70 },
+  { name: "Face Pulls", muscle_group: "Shoulders", target_sets: 3, target_reps: 15, target_weight: 40 },
+
+  // Biceps
+  { name: "Dumbbell Bicep Curl", muscle_group: "Biceps", target_sets: 3, target_reps: 10, target_weight: 30 },
+  { name: "Hammer Curl", muscle_group: "Biceps", target_sets: 3, target_reps: 10, target_weight: 30 },
+  { name: "EZ-Bar Curl", muscle_group: "Biceps", target_sets: 3, target_reps: 10, target_weight: 60 },
+  { name: "Preacher Curl", muscle_group: "Biceps", target_sets: 3, target_reps: 10, target_weight: 50 },
+  { name: "Incline Dumbbell Curl", muscle_group: "Biceps", target_sets: 3, target_reps: 10, target_weight: 25 },
+
+  // Triceps
+  { name: "Tricep Rope Pushdown", muscle_group: "Triceps", target_sets: 3, target_reps: 12, target_weight: 45 },
+  { name: "Overhead Cable Tricep Extension", muscle_group: "Triceps", target_sets: 3, target_reps: 12, target_weight: 40 },
+  { name: "EZ-Bar Skullcrushers", muscle_group: "Triceps", target_sets: 3, target_reps: 10, target_weight: 55 },
+  { name: "Close-Grip Bench Press", muscle_group: "Triceps", target_sets: 3, target_reps: 8, target_weight: 115 },
+  { name: "Single-Arm Cable Pushdown", muscle_group: "Triceps", target_sets: 3, target_reps: 12, target_weight: 20 },
+
+  // Legs
+  { name: "Barbell Back Squat", muscle_group: "Legs", target_sets: 3, target_reps: 8, target_weight: 155 },
+  { name: "Hack Squat", muscle_group: "Legs", target_sets: 3, target_reps: 8, target_weight: 90 },
+  { name: "Leg Press", muscle_group: "Legs", target_sets: 3, target_reps: 10, target_weight: 180 },
+  { name: "Romanian Deadlift", muscle_group: "Legs", target_sets: 3, target_reps: 8, target_weight: 135 },
+  { name: "Quad Extensions", muscle_group: "Legs", target_sets: 3, target_reps: 12, target_weight: 70 },
+  { name: "Seated Leg Curl", muscle_group: "Legs", target_sets: 3, target_reps: 12, target_weight: 70 },
+  { name: "Standing Calf Raise", muscle_group: "Legs", target_sets: 3, target_reps: 15, target_weight: 90 },
+
+  // Abs
+  { name: "Cable Crunch", muscle_group: "Abs", target_sets: 3, target_reps: 15, target_weight: 50 },
+  { name: "Hanging Leg Raise", muscle_group: "Abs", target_sets: 3, target_reps: 12, target_weight: 0 },
+  { name: "Ab Wheel Rollout", muscle_group: "Abs", target_sets: 3, target_reps: 12, target_weight: 0 },
+  { name: "Decline Sit-Ups", muscle_group: "Abs", target_sets: 3, target_reps: 15, target_weight: 0 },
+  { name: "Russian Twists", muscle_group: "Abs", target_sets: 3, target_reps: 20, target_weight: 20 },
+  { name: "Machine Ab Crunch", muscle_group: "Abs", target_sets: 3, target_reps: 15, target_weight: 70 },
 ];
 
 export default function RoutinesPage() {
@@ -44,7 +116,13 @@ export default function RoutinesPage() {
   const [newRoutineName, setNewRoutineName] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  // New exercise form state
+  // Preset browser state
+  const [showPresets, setShowPresets] = useState(false);
+  const [presetMuscleFilter, setPresetMuscleFilter] = useState<string>("All");
+  const [presetSearch, setPresetSearch] = useState("");
+  const [addingPresetName, setAddingPresetName] = useState<string | null>(null);
+
+  // New custom exercise form state
   const [showNewExForm, setShowNewExForm] = useState(false);
   const [exName, setExName] = useState("");
   const [exMuscle, setExMuscle] = useState("Chest");
@@ -124,7 +202,61 @@ export default function RoutinesPage() {
     openRoutine(selectedRoutine);
   }
 
-  // Permanently deletes an exercise from your master library
+  // Adds a preset exercise (reuses existing master row if already in library)
+  async function handleAddPresetExercise(preset: PresetExercise) {
+    if (!selectedRoutine || addingPresetName) return;
+    setAddingPresetName(preset.name);
+
+    try {
+      const existingMaster = allExercises.find(
+        (ex) => ex.name.trim().toLowerCase() === preset.name.toLowerCase()
+      );
+
+      if (existingMaster) {
+        await handleAddExistingExercise(existingMaster.id);
+        return;
+      }
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        alert("You are not logged in. Please sign in first.");
+        return;
+      }
+
+      const { data: created, error } = await supabase
+        .from("exercises")
+        .insert({
+          user_id: user.id,
+          name: preset.name,
+          muscle_group: preset.muscle_group,
+          target_sets: preset.target_sets,
+          target_reps: preset.target_reps,
+          target_weight: preset.target_weight,
+        })
+        .select()
+        .single();
+
+      if (error) {
+        alert("Error adding preset exercise: " + error.message);
+        return;
+      }
+
+      if (created) {
+        await supabase.from("routine_exercises").insert({
+          routine_id: selectedRoutine.id,
+          exercise_id: created.id,
+          order_index: routineExercises.length,
+        });
+        await loadBaseData();
+        await openRoutine(selectedRoutine);
+      }
+    } finally {
+      setAddingPresetName(null);
+    }
+  }
+
   async function handleDeleteMasterExercise(exercise: Exercise) {
     if (!confirm(`Permanently delete "${exercise.name}" from your exercise library?`)) {
       return;
@@ -226,6 +358,23 @@ export default function RoutinesPage() {
     openRoutine(selectedRoutine);
   }
 
+  // Filtered preset list excluding exercises already inside the open routine
+  const filteredPresets = useMemo(() => {
+    const inRoutineNames = new Set(
+      routineExercises.map((re) => re.exercises.name.trim().toLowerCase())
+    );
+    const q = presetSearch.trim().toLowerCase();
+
+    return PRESET_EXERCISES.filter((p) => {
+      if (inRoutineNames.has(p.name.toLowerCase())) return false;
+      if (presetMuscleFilter !== "All" && p.muscle_group !== presetMuscleFilter) {
+        return false;
+      }
+      if (q && !p.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [routineExercises, presetMuscleFilter, presetSearch]);
+
   // DETAIL VIEW: Editing a specific routine
   if (selectedRoutine) {
     const availableExercises = allExercises.filter(
@@ -237,7 +386,11 @@ export default function RoutinesPage() {
         <div className="max-w-md mx-auto space-y-6">
           <header className="flex items-center justify-between">
             <button
-              onClick={() => setSelectedRoutine(null)}
+              onClick={() => {
+                setSelectedRoutine(null);
+                setShowPresets(false);
+                setShowNewExForm(false);
+              }}
               className="flex items-center gap-2 text-zinc-400 hover:text-white py-2"
             >
               <ArrowLeft className="w-5 h-5" />
@@ -263,7 +416,7 @@ export default function RoutinesPage() {
           <div className="space-y-3">
             {routineExercises.length === 0 && (
               <p className="text-sm text-zinc-500 p-4 rounded-xl bg-zinc-900/50 border border-zinc-800/60">
-                No exercises in this routine yet. Add one below.
+                No exercises in this routine yet. Pick a preset or create one below.
               </p>
             )}
 
@@ -339,10 +492,10 @@ export default function RoutinesPage() {
             })}
           </div>
 
-          {/* Add existing exercise from master library */}
+          {/* Add existing exercise from user's saved library */}
           {availableExercises.length > 0 && (
             <div className="space-y-2 pt-2">
-              <h2 className="text-sm font-semibold text-zinc-400">Add Existing Exercise</h2>
+              <h2 className="text-sm font-semibold text-zinc-400">Your Saved Exercises</h2>
               <div className="flex flex-wrap gap-2">
                 {availableExercises.map((ex) => (
                   <div
@@ -370,92 +523,190 @@ export default function RoutinesPage() {
             </div>
           )}
 
-          {/* Create brand-new exercise */}
-          {!showNewExForm ? (
-            <button
-              onClick={() => setShowNewExForm(true)}
-              className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-semibold flex items-center justify-center gap-2"
-            >
-              <Plus className="w-5 h-5" /> Create New Exercise
-            </button>
-          ) : (
-            <form
-              onSubmit={handleCreateAndAddExercise}
-              className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-3"
-            >
-              <h3 className="font-semibold">New Exercise</h3>
-              <input
-                type="text"
-                placeholder="Exercise name (e.g. Bench Press)"
-                value={exName}
-                onChange={(e) => setExName(e.target.value)}
-                required
-                className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800"
-              />
-              <div>
-                <label className="text-[11px] text-zinc-400 block mb-1">Muscle Group</label>
-                <select
-                  value={exMuscle}
-                  onChange={(e) => setExMuscle(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100"
-                >
-                  {MUSCLE_GROUP_OPTIONS.map((group) => (
-                    <option key={group} value={group}>
+          {/* Action Buttons: Browse Presets + Create Custom Exercise */}
+          <div className="space-y-3 pt-1">
+            {!showPresets ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPresets(true);
+                  setShowNewExForm(false);
+                }}
+                className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-semibold flex items-center justify-center gap-2"
+              >
+                <BookOpen className="w-5 h-5" /> Add Preset Exercise
+              </button>
+            ) : (
+              <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-semibold text-sm flex items-center gap-1.5">
+                    <BookOpen className="w-4 h-4 text-emerald-400" />
+                    Preset Exercises
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowPresets(false)}
+                    className="p-1 text-zinc-400 hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Search Input */}
+                <div className="relative">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search exercises..."
+                    value={presetSearch}
+                    onChange={(e) => setPresetSearch(e.target.value)}
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {/* Muscle Group Pills */}
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {["All", ...MUSCLE_GROUP_OPTIONS].map((group) => (
+                    <button
+                      key={group}
+                      type="button"
+                      onClick={() => setPresetMuscleFilter(group)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                        presetMuscleFilter === group
+                          ? "bg-emerald-600 text-white"
+                          : "bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
                       {group}
-                    </option>
+                    </button>
                   ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="text-[11px] text-zinc-400 block mb-1">Sets</label>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    value={exSets}
-                    onChange={(e) => setExSets(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
-                  />
                 </div>
-                <div>
-                  <label className="text-[11px] text-zinc-400 block mb-1">Reps</label>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    value={exReps}
-                    onChange={(e) => setExReps(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-zinc-400 block mb-1">Weight (lbs)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    inputMode="decimal"
-                    value={exWeight}
-                    onChange={(e) => setExWeight(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
-                  />
+
+                {/* Filtered Preset List */}
+                <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                  {filteredPresets.length === 0 ? (
+                    <p className="text-xs text-zinc-500 text-center py-4">
+                      No matching preset exercises available.
+                    </p>
+                  ) : (
+                    filteredPresets.map((preset) => (
+                      <button
+                        key={preset.name}
+                        type="button"
+                        disabled={addingPresetName === preset.name}
+                        onClick={() => handleAddPresetExercise(preset)}
+                        className="w-full p-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800/80 border border-zinc-800/80 flex items-center justify-between text-left transition disabled:opacity-50"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-zinc-100">
+                            {preset.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">
+                            {preset.muscle_group} · {preset.target_sets}×{preset.target_reps}
+                            {preset.target_weight > 0 ? ` @ ${preset.target_weight} lb` : ""}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-bold flex items-center gap-1">
+                          <Plus className="w-3.5 h-3.5" />
+                          {addingPresetName === preset.name ? "Adding" : "Add"}
+                        </span>
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowNewExForm(false)}
-                  className="flex-1 h-11 rounded-xl bg-zinc-800 text-zinc-300 font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 h-11 rounded-xl bg-blue-600 font-semibold"
-                >
-                  Save &amp; Add
-                </button>
-              </div>
-            </form>
-          )}
+            )}
+
+            {!showNewExForm ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewExForm(true);
+                  setShowPresets(false);
+                }}
+                className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-semibold flex items-center justify-center gap-2"
+              >
+                <Plus className="w-5 h-5" /> Create Custom Exercise
+              </button>
+            ) : (
+              <form
+                onSubmit={handleCreateAndAddExercise}
+                className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-3"
+              >
+                <h3 className="font-semibold">New Custom Exercise</h3>
+                <input
+                  type="text"
+                  placeholder="Exercise name (e.g. Plank)"
+                  value={exName}
+                  onChange={(e) => setExName(e.target.value)}
+                  required
+                  className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800"
+                />
+                <div>
+                  <label className="text-[11px] text-zinc-400 block mb-1">Muscle Group</label>
+                  <select
+                    value={exMuscle}
+                    onChange={(e) => setExMuscle(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100"
+                  >
+                    {MUSCLE_GROUP_OPTIONS.map((group) => (
+                      <option key={group} value={group}>
+                        {group}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Sets</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      value={exSets}
+                      onChange={(e) => setExSets(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Reps</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      value={exReps}
+                      onChange={(e) => setExReps(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Weight (lbs)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      inputMode="decimal"
+                      value={exWeight}
+                      onChange={(e) => setExWeight(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center"
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewExForm(false)}
+                    className="flex-1 h-11 rounded-xl bg-zinc-800 text-zinc-300 font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 h-11 rounded-xl bg-blue-600 font-semibold"
+                  >
+                    Save &amp; Add
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       </main>
     );

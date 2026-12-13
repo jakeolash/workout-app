@@ -31,7 +31,8 @@ type MuscleFilter =
   | "Triceps"
   | "Back"
   | "Shoulders"
-  | "Chest";
+  | "Chest"
+  | "Abs";
 
 const MUSCLE_GROUPS: MuscleFilter[] = [
   "All",
@@ -41,6 +42,7 @@ const MUSCLE_GROUPS: MuscleFilter[] = [
   "Back",
   "Shoulders",
   "Chest",
+  "Abs",
 ];
 
 type Exercise = {
@@ -80,6 +82,7 @@ function normalizeMuscleGroup(
   if (cleaned.startsWith("back")) return "Back";
   if (cleaned.startsWith("shoulder")) return "Shoulders";
   if (cleaned.startsWith("chest")) return "Chest";
+  if (cleaned.startsWith("ab") || cleaned === "core") return "Abs";
   return null;
 }
 
@@ -136,7 +139,6 @@ export default function ProgressPage() {
     if (sessData) setSessions(sessData);
     if (setData) setSets(setData);
 
-    // Compute streak inside useEffect/callback so new Date() never runs during static prerender
     if (logData) {
       const logs = logData as DailyLog[];
       const uniqueDates = new Set(logs.map((l) => l.log_date));
